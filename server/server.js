@@ -27,7 +27,7 @@ const io = new Server(server, {
     }
 });
 
-//test connection listener
+//test connection listener ---> io is the Entire Server MANAGER & socket is individual user connection
 io.on("connection", (socket) => {
     console.log(`🔌 New client connected: ${socket.id}`);
 
@@ -68,6 +68,25 @@ io.on("connection", (socket) => {
         // socket.broadcast.emit("code-update", data);
         //MULTICAST instead of BROADCAST --> extract roomId from data envelope
         socket.to(data.roomId).emit("code-update", data);
+    });
+
+    // --- MULTI-FILE TREE & SNAPSHOT RELAYS
+    //Broadcast new file creation to everyone
+    socket.on("file-create", ({ roomId, fileName, fileData }) => {
+        console.log(`📄 [Server] Relaying new file "${fileName}" to room ${roomId}`);
+        socket.to(roomId).emit("file-create", { fileName, fileData }); //sends new file entry to everyone
+    });
+
+    //Broadcast file deletion to everyone
+    socket.on("file-delete", ({ roomId, fileName }) => {
+        console.log(`🗑️ [Server] Relaying delete file "${fileName}" to room ${roomId}`);
+        socket.to(roomId).emit("file-delete", { fileName }); //tell everyone to remove this file
+    });
+
+    //Deliver full workspace snapshot privately to a late-joining peer
+    socket.on("sync-workspace-state", ({ targetSocketId, files }) => {
+        console.log(`📦 [Server] Sending workspace snapshot from ${socket.id} -> ${targetSocketId}`); //log direct sync
+        io.to(targetSocketId).emit("sync-workspace-state", { files }); //private delivery via "io.to()"
     });
 
     //GhostBuster : catch the ghost disconnect right before the socket is destroyed

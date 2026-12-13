@@ -46,7 +46,7 @@ export default function Home() {
             //otherwise, use it directly (typed the newRoomId directly)
             : trimmed;
         //5. Route the user to target room
-        navigate(`/workspace/${newRoomId}`);
+        navigate(`/workspace/${cleanRoomId}`);
     };
 
     return (

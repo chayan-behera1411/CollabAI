@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Navbar from '../components/layout/Navbar';
 import PresenceAvatars from '../components/workspace/PresenceAvatars';
 import Sidebar from '../components/layout/Sidebar';
@@ -38,6 +38,11 @@ export default function Workspace() {
 
   // Tracks which file is currently open in Monaco
   const [activeFileName, setActiveFileName] = useState('App.jsx');
+  // Always holds the freshest files dictionary for Socket Listeners (no stale closures)
+  const filesRef = useRef(files);
+  useEffect(() => {
+    filesRef.current = files; //ref mirrored with latest files state
+  }, [files]);
 
 
   // CODE STATE NOT USED ANYMORE !!! --------- X
@@ -97,6 +102,11 @@ export default function Workspace() {
         //Otherwise, add them safely
         return [...prev, { socketId, username, avatarUrl: joinedAvatar }];
       });
+      // send latest workspace files SNAPSHOT privately to new joinee
+      socket.emit("sync-workspace-state", {
+        targetSocketId: socketId, //private receiver ID
+        files: filesRef.current, //latest multi-file dictionary
+      });
     });
 
     //Roster Catcher
@@ -132,6 +142,47 @@ export default function Workspace() {
       });
     });
 
+    //File Creation Receiver
+    socket.on("file-create", ({ fileName, fileData }) => {
+      setFiles((prev) => {
+        //Guard Clause: skip if file already exists (locally)
+        if (prev[fileName]) return prev;
+        return { ...prev, [fileName]: fileData }; //add peer's file without changing our active tab
+      });
+    });
+
+    //File Deletion Receiver
+    socket.on("file-delete", ({ fileName }) => {
+      setFiles((prev) => {
+        const keys = Object.keys(prev);
+        //Guard Clause: skip if file missing or last file
+        if (!prev[fileName] || keys.length <= 1) return prev;
+        //save existing files, delete the target file from dictionary & return the updated copt object
+        const copy = { ...prev };
+        delete copy[fileName];
+        return copy;
+      });
+      //--- if viewing a deleted file
+      // and we deleted it --> safely switch to first remaining file
+      //  --> use filesRef.current to pick from latest remaining keys
+      setActiveFileName((currentActive) => {
+        if(currentActive !== fileName) return currentActive; //keep current tab if unaffected
+        const remaining = Object.keys(filesRef.current).filter((k) => k !== fileName);
+        return remaining[0] || currentActive; //fallback to first remaining file
+      });
+    });
+
+    //Late-Joiner Workspace SNAPSHOT Provider
+    socket.on("sync-workspace-state", ({ files: syncedFiles }) => {
+      // Guard Clause: against empty payload
+      if(!syncedFiles || Object.keys(syncedFiles).length === 0) return;
+      //Replace starter files with room's currently live files
+      setFiles(syncedFiles); 
+      //Keep active tab if exists in SNAPSHOT || switch to first file
+      setActiveFileName((currentActive) =>
+        syncedFiles[currentActive] ? currentActive : Object.keys(syncedFiles)[0]
+      ); 
+    });
     // ------------------------------>
 
     //3. Log disconnection
@@ -142,6 +193,9 @@ export default function Workspace() {
     return () => {
       socket.off("connect");
       socket.off("code-update"); //clean up LISTENER
+      socket.off("file-create");
+      socket.off("file-delete");
+      socket.off("sync-workspace-state");
       socket.off("user-joined");
       socket.off("initial-roster");
       socket.off("user-left");
@@ -167,15 +221,20 @@ export default function Workspace() {
   const handleCreateFile = (rawName => {
     const cleanName = rawName.trim();
     if (!cleanName || files[cleanName]) return false;
+
+    //file object --> for local state & socket payload to match
+    const newFile = {
+      name: cleanName,
+      language: detectLanguage(cleanName),
+      value: `// ${cleanName}\n`,
+    };
     setFiles((prev) => ({
       ...prev,
-      [cleanName]: {
-        name: cleanName,
-        language: detectLanguage(cleanName),
-        value: `// ${cleanName}\n`,
-      },
+      [cleanName]: newFile, // add new file to local dictionary
     }));
     setActiveFileName(cleanName);
+    //broadcast creation to peers and yourself
+    socket.emit('file-create', { roomId, fileName: cleanName, fileData: newFile });
     return true;
   });
 
@@ -191,6 +250,8 @@ export default function Workspace() {
     if (activeFileName === fileName) {
       setActiveFileName(keys.find((k) => k !== fileName));
     }
+    //broadcast deletion to peers and yourself
+    socket.emit('file-delete', { roomId, fileName });
   };
   // ------------------------------------------>
 
@@ -203,10 +264,10 @@ export default function Workspace() {
   const runCode = () => {
     setLogs([]); //tool to update logs --> clears previous terminal output
     const activeFile = files[activeFileName];
-    if(!activeFile) return;
+    if (!activeFile) return;
 
     //Language Guard: browser runtime (`new Function`) only executes javascript
-    if(activeFile.language !== 'javascript'){
+    if (activeFile.language !== 'javascript') {
       setLogs([
         {
           type: 'error',
