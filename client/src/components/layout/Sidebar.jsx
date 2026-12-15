@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { FileCode, Users, GitBranch, Bug, Plus, Trash2, FileText } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { FileCode, Users, GitBranch, Bug, Plus, Trash2, FileText, FileUp, FolderUp } from 'lucide-react';
 
 export default function Sidebar({
     files = {},
@@ -7,12 +7,24 @@ export default function Sidebar({
     onSelectFile,
     onCreateFile,
     onDeleteFile,
+    onImportFiles,
 }) {
     const [explorerOpen, setExplorerOpen] = useState(true);
     // Controls whether the inline "new file" input box is visible
     const [isCreating, setIsCreating] = useState(false);
     // Stores what the user is typing into the new file input box
     const [newFileName, setNewFileName] = useState('');
+    //Refs to click the hidden native file & folder inputs
+    const fileInputRef = useRef(null);
+    const folderInputRef = useRef(null);
+
+    //Passes selected FileList up to Workspace.jsx and resets the input to re-selecting the same file works
+    const handleFileSelection = (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+            onImportFiles?.(e.target.files);
+        }
+        e.target.value = ''; //Reset input value so the same file can be imported again later
+    };
     // Convert files dictionary object into an array so we can .map() over it
     const fileList = Object.values(files);
 
@@ -51,19 +63,52 @@ export default function Sidebar({
             {/* Collapsible Explorer Drawer (only mounts when explorerOpen is true) */}
             {explorerOpen && (
                 <div className="w-52 bg-[#09090b] border-r border-[#00FF41]/20 flex flex-col select-none">
-                    {/* Header + New File (+) Button */}
+                    {/* Header + Action Buttons (New File, Import Files, Import Folder) */}
                     <div className="h-10 px-3 border-b border-zinc-800/80 flex items-center justify-between">
                         <span className="text-[11px] font-semibold tracking-wider uppercase text-zinc-400">
                             Explorer
                         </span>
-                        <button
-                            onClick={() => setIsCreating(true)}
-                            title="New File"
-                            className="p-1 text-zinc-400 hover:text-[#00FF41] hover:bg-zinc-800/70 rounded transition cursor-pointer"
-                        >
-                            <Plus className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-0.5">
+                            <button
+                                onClick={() => setIsCreating(true)}
+                                title="New File"
+                                className="p-1 text-zinc-400 hover:text-[#00FF41] hover:bg-zinc-800/70 rounded transition cursor-pointer"
+                            >
+                                <Plus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                                onClick={() => fileInputRef.current?.click()}
+                                title="Import Files"
+                                className="p-1 text-zinc-400 hover:text-[#00FF41] hover:bg-zinc-800/70 rounded transition cursor-pointer"
+                            >
+                                <FileUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                                onClick={() => folderInputRef.current?.click()}
+                                title="Import Folder"
+                                className="p-1 text-zinc-400 hover:text-[#00FF41] hover:bg-zinc-800/70 rounded transition cursor-pointer"
+                            >
+                                <FolderUp className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
                     </div>
+                    {/* Hidde Native File & Folder Pickers */}
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        onChange={handleFileSelection}
+                        className="hidden"
+                    />
+                    <input
+                        ref={folderInputRef}
+                        type="file"
+                        webkitdirectory="true"
+                        directory="true"
+                        multiple
+                        onChange={handleFileSelection}
+                        className="hidden"
+                    />
 
                     {/* Inline New File Input (appears only after clicking '+') */}
                     {isCreating && (
@@ -95,8 +140,8 @@ export default function Sidebar({
                                     key={file.name}
                                     onClick={() => onSelectFile?.(file.name)}
                                     className={`group flex items-center justify-between px-3 py-1.5 text-xs cursor-pointer transition-colors ${isActive
-                                            ? 'bg-[#00FF41]/10 text-[#00FF41] border-l-2 border-[#00FF41]'
-                                            : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70 border-l-2 border-transparent'
+                                        ? 'bg-[#00FF41]/10 text-[#00FF41] border-l-2 border-[#00FF41]'
+                                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/70 border-l-2 border-transparent'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2 min-w-0">

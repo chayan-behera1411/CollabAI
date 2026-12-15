@@ -11,6 +11,15 @@ import { useParams } from 'react-router-dom'; //hook
 import { useAuth } from '../context/AuthContext';
 import { detectLanguage } from '../utils/languageDetector';
 
+//Guardrails for local File & Folder Import (Plan 3, Segment 3 - handling File Imports)
+const ALLOWED_EXTENSIONS = new Set([
+  'js', 'jsx', 'ts', 'tsx', 'py', 'cpp', 'c', 'h', 'hpp',
+  'java', 'html', 'css', 'scss', 'json', 'md', 'txt',
+  'sql', 'xml', 'yaml', 'yml', 'sh', 'bat', 'csv'
+]);
+const IGNORED_SEGMENTS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__']);
+const MAX_IMPORT_SIZE_BYTES = 500 * 1024; //500 KB per file (limit)
+
 export default function Workspace() {
 
   //extracts roomId from URL (React Router parses this automatically)
@@ -253,6 +262,81 @@ export default function Workspace() {
     //broadcast deletion to peers and yourself
     socket.emit('file-delete', { roomId, fileName });
   };
+
+  //File & Folder Importer (Browser-First Reading + Socket Relay)
+  const handleImportFiles = async (fileList) => {
+    const incomingFiles = Array.from(fileList);
+    if(incomingFiles.length === 0) return;
+
+    const importedEntries = {};
+    let skippedCount = 0;
+
+    for(const file of incomingFiles){
+      //1. Determine clean display path (strip top-level folder prefix)\
+      const rawPath = file.webkitRelativePath || file.name;
+      const pathParts = rawPath.split('/').filter(Boolean);
+
+      //Guard Clause: skip ignored folders (big size unnecessary)
+      if(pathParts.some((part) => IGNORED_SEGMENTS.has(part) || part.startsWith('.'))){
+        skippedCount++;
+        continue;
+      }
+      const cleanName = pathParts.length > 1 ? pathParts.slice(1).join('/') : pathParts[0];
+      const ext = cleanName.split('.').pop()?.toLowerCase() || '';
+
+      // Guard Clause: skip binary media extensions or oversized files > 500 KB
+      if(!ALLOWED_EXTENSIONS.has(ext) || file.size > MAX_IMPORT_SIZE_BYTES){
+        skippedCount++;
+        continue;
+      }
+
+      try{
+        //2. Read file content in async browser memory
+        const textContent = await file.text();
+        importedEntries[cleanName] = {
+          name: cleanName,
+          language: detectLanguage(cleanName),
+          value: textContent,
+        };
+      }catch(err){
+        console.error(`Failed to read ${cleanName}:`, err);
+        skippedCount++;
+      }
+    }
+
+    const importedNames = Object.keys(importedEntries);
+    if(importedNames.length === 0){
+      setLogs((prev) => [
+        ...prev,
+        {type: 'error', text: 'ImportWarning: No supported text/code files under 500 KB were found.'}
+      ]);
+      return;
+    }
+
+    // 3. Merge all imported files into local workspace state in one batch
+    setFiles((prev) => ({
+      ...prev,
+      ...importedEntries,
+    }));
+    setActiveFileName(importedNames[0]);
+
+    // 4. Broadcast each imported file to everyone via existing file-create relay
+    importedNames.forEach((fileName) => {
+      socket.emit('file-create', {
+        roomId,
+        fileName,
+        fileData: importedEntries[fileName],
+      });
+    });
+
+    setLogs((prev) => [
+      ...prev,
+      {
+        type: 'info',
+        text: `Imported ${importedNames.length} file(s)${skippedCount > 0 ? ` (${skippedCount} skipped)` : ''}.`,
+      },
+    ]);
+  };
   // ------------------------------------------>
 
   // Helper to Clear Logs
@@ -329,6 +413,7 @@ export default function Workspace() {
           onSelectFile={setActiveFileName}
           onCreateFile={handleCreateFile}
           onDeleteFile={handleDeleteFile}
+          onImportFiles={handleImportFiles}
         />
 
         <Group orientation="horizontal" className="flex-1">
